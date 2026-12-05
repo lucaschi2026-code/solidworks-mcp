@@ -339,6 +339,10 @@ def select_ref(doc, ref: Any, append: bool, mark: int = 0) -> None:
             if doc.Extension.SelectByID2(ref, typ, 0, 0, 0, append, mark, None, 0):
                 return
         raise SolidWorksError(f"nothing named {ref!r} in {doc.GetTitle()}")
+    comp = None
+    if isinstance(ref, dict) and "component" in ref and len(ref) == 2:
+        ref = dict(ref)
+        comp = ref.pop("component")
     if isinstance(ref, dict) and len(ref) == 1:
         (kind, pt), = ref.items()
         kind = {"point": "vertex"}.get(kind.lower(), kind.lower())
@@ -349,7 +353,7 @@ def select_ref(doc, ref: Any, append: bool, mark: int = 0) -> None:
                 _pick_part_entity(doc, kind, (x, y, z), append, mark)
                 return
             if doc.GetType() == 2:
-                _pick_assembly_entity(doc, kind, (x, y, z), append, mark)
+                _pick_assembly_entity(doc, kind, (x, y, z), append, mark, comp)
                 return
             if not doc.Extension.SelectByID2("", typ, x, y, z, append, mark, None, 0):
                 raise SolidWorksError(f"no {kind} found at {list(pt)} mm; use get_topology to find points on edges/faces")
@@ -391,16 +395,26 @@ def _pick_part_entity(doc, kind: str, p, append: bool, mark: int) -> None:
     _select_entity(doc, kind, p, best, best_d, append, mark)
 
 
+def comp_matrix(comp):
+    """A component's placement in the top assembly (for one in a subassembly too): 9 axis
+    components (each row a component axis), origin, scale."""
+    t = None
+    with contextlib.suppress(Exception):
+        t = comp.GetTotalTransform(True)
+    return W(t or comp.Transform2, "IMathTransform").ArrayData
+
+
 def _to_local(comp, p):
-    """Assembly point -> component frame (Transform2 rows are the component axes, then origin)."""
-    a = W(comp.Transform2, "IMathTransform").ArrayData
+    """Assembly point -> component frame (rows 0-8 are the component axes, then origin)."""
+    a = comp_matrix(comp)
     d = [p[j] - a[9 + j] for j in range(3)]
     return tuple(sum(d[j] * a[3 * i + j] for j in range(3)) for i in range(3))
 
 
-def _pick_assembly_entity(doc, kind: str, p, append: bool, mark: int) -> None:
-    """Like _pick_part_entity, over every part component. Entities reached through a
-    component's bodies select in the assembly's context (with the right component)."""
+def _pick_assembly_entity(doc, kind: str, p, append: bool, mark: int, only: str | None = None) -> None:
+    """Like _pick_part_entity, over every part component (or only the component named `only`,
+    for faces that touch another component's). Entities reached through a component's bodies
+    select in the assembly's context (with the right component)."""
     best, best_d = None, math.inf
 
     def visit(comps):
@@ -408,6 +422,8 @@ def _pick_assembly_entity(doc, kind: str, p, append: bool, mark: int) -> None:
         for c in comps or []:
             c = W(c, "IComponent2")
             if c.IsSuppressed():
+                continue
+            if only and c.GetPathName().lower().endswith(".sldprt") and only not in (c.Name2, c.Name2.split("/")[-1]):
                 continue
             if c.GetPathName().lower().endswith(".sldprt"):
                 res = c.GetBodies3(S.C.swSolidBody)

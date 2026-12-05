@@ -570,7 +570,8 @@ def undo(steps: int, path_or_active: str):
 # --------------------------------------------------------------------------- assemblies
 
 
-def insert_component(assembly: str, file: str, position_mm: list[float] | None, configuration: str):
+def insert_component(assembly: str, file: str, position_mm: list[float] | None, configuration: str,
+                     rotation: list[list[float]] | None = None):
     adoc = doc_for(assembly)
     require(adoc, 2, "insert_component")
     p = abspath(file)
@@ -585,9 +586,12 @@ def insert_component(assembly: str, file: str, position_mm: list[float] | None, 
                                                    bool(configuration), configuration or "", x, y, z), "IComponent2")
     if comp is None:
         raise SolidWorksError(f"SolidWorks could not insert {p}")
-    # AddComponent5 puts the component's bounding-box centre at (x, y, z); put its origin there.
+    # AddComponent5 puts the component's bounding-box centre at (x, y, z); put its origin there,
+    # turned by rotation (rows of the 3x3 matrix taking part axes to assembly axes).
+    R = rotation or [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+    axes = [R[i][j] for j in range(3) for i in range(3)]  # each part axis, as assembly components
     mu = W(app().GetMathUtility(), "IMathUtility")
-    comp.Transform2 = W(mu.CreateTransform(_darr([1, 0, 0, 0, 1, 0, 0, 0, 1, x, y, z, 1, 0, 0, 0])), "IMathTransform")
+    comp.Transform2 = W(mu.CreateTransform(_darr(axes + [x, y, z, 1, 0, 0, 0])), "IMathTransform")
     adoc.EditRebuild3()
     mark_modified(adoc)
     return {"assembly": adoc.GetTitle(), "component": comp.Name2, "file": p, **query.placement(comp), "saved": False}
@@ -600,7 +604,8 @@ _MATE = {
 _MATE_ALIGN = {"aligned": 0, "anti_aligned": 1, "closest": 2}
 
 
-def add_mate(assembly: str, mate_type: str, entities: list, value: float | None, alignment: str, flip: bool):
+def add_mate(assembly: str, mate_type: str, entities: list, value: float | None, alignment: str, flip: bool,
+             lock_rotation: bool = False):
     adoc = doc_for(assembly)
     require(adoc, 2, "add_mate")
     t = (mate_type or "").lower()
@@ -617,7 +622,7 @@ def add_mate(assembly: str, mate_type: str, entities: list, value: float | None,
     ang = rad(value) if t == "angle" else 0.0
     a = W(adoc, "IAssemblyDoc")
     res = a.AddMate5(_MATE[t], _MATE_ALIGN.get((alignment or "closest").lower(), 2), flip, dist, dist, dist, 1.0, 1.0,
-                     ang, ang, ang, False, False, 0)
+                     ang, ang, ang, False, bool(lock_rotation), 0)
     mate, err = (res if isinstance(res, tuple) else (res, None))
     adoc.ClearSelection2(True)
     if mate is None:

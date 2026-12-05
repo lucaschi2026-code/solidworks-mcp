@@ -373,21 +373,25 @@ async def undo(steps: int = 1, path_or_active: str = "") -> str:
 
 @tool("Insert component")
 async def insert_component(file: str, assembly: str = "", position_mm: list[float] | None = None,
-                           configuration: str = "") -> str:
+                           configuration: str = "", rotation: list[list[float]] | None = None) -> str:
     """Insert a saved part or assembly (.sldprt/.sldasm) into an assembly with its origin at
-    position_mm (assembly frame) and its axes aligned with the assembly's. The first component is
-    fixed; later ones float until mated."""
-    return await run(model.insert_component, assembly, file, position_mm, configuration)
+    position_mm (assembly frame). rotation is an optional 3x3 matrix (rows) taking the component's
+    axes to the assembly's; default is aligned. The first component is fixed; later ones float
+    until mated."""
+    return await run(model.insert_component, assembly, file, position_mm, configuration, rotation)
 
 
 @tool("Add mate")
 async def add_mate(mate_type: str, entities: list[Ref], value: float | None = None, alignment: str = "closest",
-                   flip: bool = False, assembly: str = "") -> str:
+                   flip: bool = False, assembly: str = "", lock_rotation: bool = False) -> str:
     """Mate two entities of different components. mate_type: coincident, concentric, perpendicular,
     parallel, tangent, distance (value in mm), angle (value in degrees) or lock. entities: two
-    {'face'|'edge'|'vertex': [x, y, z]} points in assembly mm, or names. alignment: closest,
-    aligned or anti_aligned. The solver moves floating components; list_components shows where."""
-    return await run(model.add_mate, assembly, mate_type, entities, value, alignment, flip)
+    {'face'|'edge'|'vertex': [x, y, z]} points in assembly mm (add "component": "name-1" to pick on
+    that component only, where faces of two components touch), or names such as
+    "Front Plane@part-1@assembly". alignment: closest, aligned or anti_aligned. lock_rotation stops a
+    concentric mate's spin (screws, pins). The solver moves floating components; list_components
+    shows where."""
+    return await run(model.add_mate, assembly, mate_type, entities, value, alignment, flip, lock_rotation)
 
 
 # =========================================================================== write files
