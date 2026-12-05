@@ -39,7 +39,7 @@ async def main(out: str) -> None:
         await s.initialize()
         names = {t.name for t in (await s.list_tools()).tools}
         print(f"{len(names)} tools")
-        check(len(names) == 39, "server lists all 39 tools")
+        check(len(names) == 41, "server lists all 41 tools")
 
         async def call(tool: str, expect_error: bool = False, **args):
             t = time.time()
@@ -56,7 +56,9 @@ async def main(out: str) -> None:
         P = dict(path_or_active=part)
 
         # 60 x 40 plate on the top plane, 10 mm thick (+Y)
-        sk = await call("create_sketch", on="top", entities=[{"type": "center_rectangle", "center": [0, 0], "size": [60, 40]}], **P)
+        sk = await call("create_sketch", on="top", entities=[{"type": "center_rectangle", "id": "plate", "center": [0, 0],
+                                                              "size": [60, 40], "define": True}], **P)
+        check(sk.get("fully_defined") is True, "plate sketch is fully defined")
         ext = await call("extrude", sketch=sk["sketch"], depth=10, **P)
         check(ext.get("part_box_mm", {}).get("size") == [60.0, 10.0, 40.0], "plate is 60 x 10 x 40 mm")
         check(abs(ext.get("volume_mm3", 0) - 24000) < 1, "plate volume 24000 mm^3")
@@ -67,6 +69,13 @@ async def main(out: str) -> None:
         cut = await call("extrude", sketch=sk2["sketch"], cut=True, end="through_all", **P)
         hole = math.pi * 16 * 10
         check(abs(cut.get("volume_mm3", 0) - (24000 - hole)) < 1, "hole removed pi*4^2*10 mm^3")
+
+        st = await call("sketch_status", **P)
+        check(st.get("all_fully_defined") is False and len(st.get("sketches", [])) == 2,
+              "sketch_status: the plate sketch is defined, the hole sketch is not")
+        ren = await call("rename_feature", name=cut["feature"], new_name="Hole", **P)
+        check(ren.get("to") == "Hole", "cut renamed to Hole")
+        cut["feature"] = "Hole"
 
         mir = await call("mirror", features=[cut["feature"]], plane="right", **P)
         check(abs(mir.get("volume_mm3", 0) - (24000 - 2 * hole)) < 1, "mirrored hole removed the same again")

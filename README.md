@@ -128,7 +128,9 @@ opened. Files go to a new temporary folder.
 | Tool | What it does |
 |---|---|
 | `new_part()` / `new_assembly()` | New unsaved document from the default template. |
-| `create_sketch(on, entities, path_or_active, coords)` | Sketch on a plane or planar face: line, centerline, polyline, rectangle, center_rectangle, circle, arc, 3point_arc, polygon, slot, spline, point. Points are 2D sketch coordinates, or 3D model coordinates with `coords="model"`. Returns the sketch name and its frame. |
+| `create_sketch(on, entities, path_or_active, coords, relations, dimensions, fully_define, name)` | Sketch on a plane or planar face: line, centerline, polyline, rectangle, center_rectangle, circle, arc, 3point_arc, polygon, slot, spline, point. Points are 2D sketch coordinates, or 3D model coordinates with `coords="model"`. Entities can carry an `id`; `relations` and `dimensions` refer to them (`"c1"`, `"c1.center"`, `"r1.top"`, `"origin"`, ...), and `define: true` adds a circle's or rectangle's usual dimensions. Reports whether the sketch is fully defined; `fully_define="auto"` lets SolidWorks dimension what is left. Returns the sketch name, entity names and its frame. |
+| `sketch_status(sketches, path_or_active)` | Whether each sketch is fully defined. |
+| `rename_feature(name, new_name, path_or_active)` | Rename a feature, sketch, plane or axis. |
 | `extrude(sketch, depth, cut, end, ...)` | Boss or cut: blind, through_all, through_all_both, mid_plane or up_to_next; reverse, both directions and draft. |
 | `revolve(sketch, angle_deg, axis, cut)` | About a sketch centerline, sketch line, axis or edge. |
 | `loft(profiles, cut, closed)` | Through two or more profiles. |
@@ -211,5 +213,6 @@ assembly.
 - `swmcp/query.py`: read-only tools.
 - `swmcp/edit.py`: dimensions, materials, configurations, closing.
 - `swmcp/model.py`: sketches, features and assemblies.
+- `swmcp/sketch.py`: sketch relations, dimensions and the fully-defined check.
 - `swmcp/output.py`: export, save_as and drawings.
 - `tests/smoke_test.py`: end-to-end test over MCP stdio.

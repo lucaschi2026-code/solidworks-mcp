@@ -209,7 +209,9 @@ async def new_assembly() -> str:
 
 @tool("Create sketch")
 async def create_sketch(on: Ref, entities: list[dict[str, Any]], path_or_active: str = "",
-                        coords: str = "sketch") -> str:
+                        coords: str = "sketch", relations: list[dict[str, Any]] | None = None,
+                        dimensions: list[dict[str, Any]] | None = None, fully_define: str = "check",
+                        name: str | None = None) -> str:
     """Draw a sketch on a plane ('front', 'top', 'right', a plane name) or a planar face
     ({'face': [x, y, z]}) and close it. Returns its name (e.g. 'Sketch1') and its frame in the model.
 
@@ -222,8 +224,36 @@ async def create_sketch(on: Ref, entities: list[dict[str, Any]], path_or_active:
     coords='sketch' (default): points are [x, y] in the sketch's 2D frame. On front, x=X and y=Y;
     on top, x=X and y=-Z; on right, x=-Z and y=Y; on a face, see the returned frame.
     coords='model': points are [x, y, z] in the part frame, projected onto the sketch plane.
-    Profiles for extrude/revolve/loft must be closed."""
-    return await run(model.create_sketch, on, entities, path_or_active, coords)
+    Profiles for extrude/revolve/loft must be closed. Add "construction": true to draw construction geometry.
+
+    Fully defining it: give entities an "id", then
+      relations: [{"type": coincident|horizontal|vertical|concentric|tangent|equal|collinear|parallel|
+                   perpendicular|midpoint|symmetric|coradial|merge|fix, "refs": [...]}]
+      dimensions: [{"type": smart|horizontal|vertical|diameter|radius|angle, "refs": [...],
+                    "value": mm or deg (default: as drawn), "text_at": [x, y], "name": "..."}]
+      "define": true on a circle, rectangle or line adds the usual ones for it: diameter or width and
+      height, and the centre/corner located from the origin (or from the entity's "from" ref).
+    refs: "origin"; "c1" (entity c1); "c1.center" / ".start" / ".end"; "r1.top" / ".bottom" / ".left" /
+    ".right" (rectangle sides), "r1.center" (centre rectangle); "r1.0".."r1.n"; {"at": [x, y]} nearest
+    segment; {"point": [x, y]} nearest sketch point; or model geometry ("Right Plane", {"edge": [...]}).
+    fully_define: 'check' (default) reports the constrained status and warns if not fully defined;
+    'auto' lets SolidWorks' Fully Define Sketch dimension whatever is still free; 'off' skips both.
+    name renames the sketch."""
+    return await run(model.create_sketch, on, entities, path_or_active, coords, relations, dimensions,
+                     fully_define, name)
+
+
+@tool("Sketch status", True)
+async def sketch_status(sketches: list[str] | None = None, path_or_active: str = "") -> str:
+    """Whether each sketch (named, or every sketch in the part) is fully defined, with its segment
+    and dimension counts."""
+    return await run(model.sketch_status, sketches, path_or_active)
+
+
+@tool("Rename feature")
+async def rename_feature(name: str, new_name: str, path_or_active: str = "") -> str:
+    """Rename a feature, sketch, plane or axis (in memory)."""
+    return await run(model.rename_feature, name, new_name, path_or_active)
 
 
 @tool("Extrude / cut")

@@ -215,7 +215,10 @@ def _draw(sm, e: dict, P) -> int:
     )
 
 
-def create_sketch(on, entities: list[dict], path_or_active: str, coords: str):
+def create_sketch(on, entities: list[dict], path_or_active: str, coords: str, relations: list[dict] | None = None,
+                  dimensions: list[dict] | None = None, fully_define: str = "check", name: str | None = None):
+    from . import sketch as skm
+
     doc = doc_for(path_or_active)
     if doc.GetType() not in (1, 2):
         raise SolidWorksError("sketches can be made in parts and assemblies")
@@ -233,23 +236,55 @@ def create_sketch(on, entities: list[dict], path_or_active: str, coords: str):
     xf = W(sk.ModelToSketchTransform, "IMathTransform")
     inv = W(xf.Inverse(), "IMathTransform").ArrayData
     mu = W(app().GetMathUtility(), "IMathUtility")
+    S_ = skm.Sketch(doc, sk, xf, coords)
     created = 0
-    sm.AddToDB = True  # no snapping/inference: geometry goes exactly where asked
-    sm.DisplayWhenAdded = False
+    a = app()
+    ask_value = a.GetUserPreferenceToggle(S.C.swInputDimValOnCreate)
+    a.SetUserPreferenceToggle(S.C.swInputDimValOnCreate, False)  # no "Modify" box per dimension
+    defined: dict[str, Any] = {}
     try:
+        sm.AddToDB = True  # no snapping/inference: geometry goes exactly where asked
+        sm.DisplayWhenAdded = False
         for e in entities:
+            before = {S_.seg_id(s) for s in S_.segments()}
+            before_pts = {tuple(p.GetID()) for p in S_.points()}
             created += _draw(sm, e, lambda p: _pt(xf, mu, p, coords))
+            S_.register(e.get("id"), e.get("type", "").lower(), before, before_pts)
+            if e.get("construction") and e.get("id"):
+                for s in S_.ents[e["id"]]:
+                    s.ConstructionGeometry = True
+        sm.AddToDB = False
+        sm.DisplayWhenAdded = True
+        for e in entities:  # standard relations/dimensions first, then the explicit ones
+            if e.get("define"):
+                if not e.get("id"):
+                    raise SolidWorksError(f"define: true needs an id on the entity {e}")
+                S_.define(e["id"], e)
+        for rel in relations or []:
+            S_.relation(rel["type"], rel["refs"])
+        dims = [S_.dimension(d) for d in dimensions or []]
+        defined = skm.finish(S_, fully_define)
+        if dims:
+            defined["dimensions"] = dims
     finally:
+        a.SetUserPreferenceToggle(S.C.swInputDimValOnCreate, ask_value)
         sm.AddToDB = False
         sm.DisplayWhenAdded = True
         sm.InsertSketch(True)  # close the sketch
     feat = _last_feature(doc)
+    if name:
+        feat.Name = name
     mark_modified(doc)
     doc.ClearSelection2(True)
+    if (fully_define or "check").lower() in ("check", "auto") and not defined.get("fully_defined"):
+        defined["warning"] = ("the sketch is not fully defined: add relations/dimensions, or pass "
+                              "fully_define='auto' to let SolidWorks dimension what is left")
     return {
         "document": doc.GetTitle(),
         "sketch": feat.Name,
         "segments_created": created,
+        "entity_ids": {k: [s.GetName() for s in v] for k, v in S_.ents.items()},
+        **defined,
         "sketch_frame_in_model": {
             "origin_mm": mm(inv[9:12]),
             "x_axis": [r(v, 6) for v in inv[0:3]],
@@ -477,6 +512,40 @@ def delete_feature(name: str, path_or_active: str, delete_children: bool):
         raise SolidWorksError(f"SolidWorks could not delete {name!r}")
     mark_modified(doc)
     return {"document": doc.GetTitle(), "deleted": name, "children_deleted": delete_children, "saved": False}
+
+
+def rename_feature(name: str, new_name: str, path_or_active: str):
+    from .core import feature_by_name
+
+    doc = doc_for(path_or_active)
+    feat = feature_by_name(doc, name)
+    if feat is None:
+        raise SolidWorksError(f"no feature named {name!r} in {doc.GetTitle()}")
+    feat.Name = new_name
+    if feat.Name != new_name:
+        raise SolidWorksError(f"SolidWorks refused the name {new_name!r} (is it already used?)")
+    mark_modified(doc)
+    return {"document": doc.GetTitle(), "renamed": name, "to": new_name, "saved": False}
+
+
+def sketch_status(sketches: list[str] | None, path_or_active: str):
+    """Constrained status of the named sketches, or of every sketch in the part."""
+    from . import sketch as skm
+
+    doc = doc_for(path_or_active)
+    out, seen = [], set()
+    for f, _ in query.iter_features(doc, subfeatures=True):
+        if f.GetTypeName2() not in ("ProfileFeature", "3DProfileFeature") or f.Name in seen:
+            continue
+        seen.add(f.Name)
+        if sketches and f.Name not in sketches:
+            continue
+        sk = W(f.GetSpecificFeature2(), "ISketch")
+        st = int(sk.GetConstrainedStatus())
+        out.append({"sketch": f.Name, "status": skm.STATUS.get(st, st), "fully_defined": st == skm.FULLY,
+                    "segments": len(sk.GetSketchSegments() or []), "dimensions": skm.count_display_dims(f)})
+    return {"document": doc.GetTitle(), "sketches": out,
+            "all_fully_defined": all(s["fully_defined"] for s in out)}
 
 
 def undo(steps: int, path_or_active: str):
