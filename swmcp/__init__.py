@@ -1,0 +1,1 @@
+"""SolidWorks MCP server internals."""

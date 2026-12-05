@@ -1,0 +1,3 @@
+# Windows only. Tested with Python 3.12, mcp 2.3.0, pywin32 312, SOLIDWORKS 2026 SP4.1.
+mcp>=2.3,<3
+pywin32>=306
