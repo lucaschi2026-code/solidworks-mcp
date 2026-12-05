@@ -259,13 +259,15 @@ async def rename_feature(name: str, new_name: str, path_or_active: str = "") -> 
 @tool("Extrude / cut")
 async def extrude(sketch: Ref, depth: float = 10.0, cut: bool = False, end: str = "blind", reverse: bool = False,
                   both_directions: bool = False, depth2: float | None = None, draft_deg: float = 0.0,
-                  merge: bool = True, path_or_active: str = "") -> str:
+                  merge: bool = True, start_offset: float = 0.0, path_or_active: str = "") -> str:
     """Extrude a closed sketch into a boss, or with cut=true cut it out of the solid. depth in mm.
     end: blind, through_all, through_all_both, mid_plane (depth is the total) or up_to_next.
     reverse flips direction 1; both_directions also extrudes the other way by depth2 (default
-    depth). Returns the feature name, any rebuild error, and the part's new box and volume."""
+    depth). start_offset starts the feature that far from the sketch plane along its normal
+    (negative: behind it). draft_deg tapers it inward. Returns the feature name, any rebuild
+    error, and the part's new box and volume."""
     return await run(model.extrude, sketch, depth, path_or_active, end, reverse, both_directions, depth2, draft_deg,
-                     merge, cut)
+                     merge, cut, start_offset)
 
 
 @tool("Revolve")
@@ -331,10 +333,11 @@ async def linear_pattern(features: list[str], direction: Ref, count: int, spacin
 
 @tool("Circular pattern")
 async def circular_pattern(features: list[str], axis: Ref, count: int, angle_deg: float = 360.0,
-                           reverse: bool = False, path_or_active: str = "") -> str:
+                           reverse: bool = False, skip: list[int] | None = None, path_or_active: str = "") -> str:
     """Repeat features around an axis (an axis feature, or a circular edge / cylindrical face):
-    count instances spread equally over angle_deg."""
-    return await run(model.circular_pattern, features, axis, count, angle_deg, path_or_active, reverse)
+    count instances spread equally over angle_deg. skip leaves instances out, numbered as in
+    SolidWorks: the seed is 0, then 1, 2, ... round the axis."""
+    return await run(model.circular_pattern, features, axis, count, angle_deg, path_or_active, reverse, skip)
 
 
 @tool("Reference plane")

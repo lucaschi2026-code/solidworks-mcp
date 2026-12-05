@@ -255,6 +255,7 @@ def create_sketch(on, entities: list[dict], path_or_active: str, coords: str, re
                     s.ConstructionGeometry = True
         sm.AddToDB = False
         sm.DisplayWhenAdded = True
+        joined = S_.join_points()  # connect segment ends drawn on top of each other
         for e in entities:  # standard relations/dimensions first, then the explicit ones
             if e.get("define"):
                 if not e.get("id"):
@@ -299,7 +300,7 @@ def create_sketch(on, entities: list[dict], path_or_active: str, coords: str, re
 
 
 def extrude(sketch, depth: float, path_or_active: str, end: str, reverse: bool, both_directions: bool,
-            depth2: float | None, draft_deg: float, merge: bool, cut: bool):
+            depth2: float | None, draft_deg: float, merge: bool, cut: bool, start_offset: float = 0.0):
     doc = doc_for(path_or_active)
     require(doc, 1, "extrude")
     c = S.C
@@ -308,17 +309,20 @@ def extrude(sketch, depth: float, path_or_active: str, end: str, reverse: bool, 
     t2 = t1 if both_directions else c.swEndCondBlind
     d1, d2 = m(depth or 0), m(depth2 if depth2 is not None else (depth or 0))
     draft = abs(draft_deg) > 1e-9
+    # start offset: the feature starts this far from the sketch plane, along its normal (negative: behind it)
+    t0 = c.swStartOffset if abs(start_offset or 0) > 1e-9 else c.swStartSketchPlane
+    off, flip_off = m(abs(start_offset or 0)), (start_offset or 0) < 0
     doc.ClearSelection2(True)
     _sel(doc, sketch, False, 0)
     fm = W(doc.FeatureManager, "IFeatureManager")
     if cut:
         feat = fm.FeatureCut4(single, False, reverse, t1, t2, d1, d2, draft, draft and both_directions, False, False,
                               rad(draft_deg), rad(draft_deg), False, False, False, False, False, True, True, True, True,
-                              False, c.swStartSketchPlane, 0.0, False, False)
+                              False, t0, off, flip_off, False)
     else:
         feat = fm.FeatureExtrusion3(single, False, reverse, t1, t2, d1, d2, draft, draft and both_directions, False,
                                     False, rad(draft_deg), rad(draft_deg), False, False, False, False, merge, True,
-                                    True, c.swStartSketchPlane, 0.0, False)
+                                    True, t0, off, flip_off)
     doc.ClearSelection2(True)
     return _result(doc, feat, "cut" if cut else "extrusion")
 
@@ -454,7 +458,8 @@ def linear_pattern(features: list, direction, count: int, spacing: float, path_o
     return _result(doc, feat, "linear pattern")
 
 
-def circular_pattern(features: list, axis, count: int, angle_deg: float, path_or_active: str, reverse: bool):
+def circular_pattern(features: list, axis, count: int, angle_deg: float, path_or_active: str, reverse: bool,
+                     skip: list[int] | None = None):
     doc = doc_for(path_or_active)
     require(doc, 1, "circular_pattern")
     doc.ClearSelection2(True)
@@ -464,6 +469,13 @@ def circular_pattern(features: list, axis, count: int, angle_deg: float, path_or
     feat = fm.FeatureCircularPattern5(int(count), rad(angle_deg), reverse, "NULL", False, True, False, False, False,
                                       False, 1, 0.0, "NULL", False)
     doc.ClearSelection2(True)
+    if feat is not None and skip:
+        # instances to leave out, numbered as SolidWorks does: the seed is 0, then on round the pattern
+        f = W(feat, "IFeature")
+        data = W(f.GetDefinition(), "ICircularPatternFeatureData")
+        data.SkippedItemArray = VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_I4, [int(i) for i in skip])
+        if not f.ModifyDefinition(data, doc, None):
+            raise SolidWorksError(f"SolidWorks would not skip instances {skip}")
     return _result(doc, feat, "circular pattern")
 
 

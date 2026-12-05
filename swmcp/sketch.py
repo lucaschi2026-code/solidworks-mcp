@@ -87,6 +87,27 @@ class Sketch:
     def seg_id(seg) -> tuple:
         return seg.GetName()
 
+    def join_points(self) -> int:
+        """Merge sketch points that sit on top of each other (segment ends drawn separately, as a
+        polyline's are with inference off), so contours are connected. Returns how many merges."""
+        n = 0
+        for _ in range(10000):
+            groups: dict[tuple, list] = {}
+            for p in self.points():
+                groups.setdefault((round(p.X, 7), round(p.Y, 7)), []).append(p)
+            dup = next((g for g in groups.values() if len(g) > 1), None)
+            if dup is None:
+                return n
+            self.doc.ClearSelection2(True)
+            for i, p in enumerate(dup[:2]):
+                p.Select4(i > 0, None)
+            self.doc.SketchAddConstraints("sgMERGEPOINTS")
+            self.doc.ClearSelection2(True)
+            n += 1
+            if len(self.points()) >= sum(len(g) for g in groups.values()):
+                raise SolidWorksError(f"could not merge the sketch points at {mm((dup[0].X, dup[0].Y))}")
+        return n
+
     def register(self, eid: str | None, kind: str, before: set, before_pts: set):
         new = [s for s in self.segments() if self.seg_id(s) not in before]
         if eid:
@@ -353,22 +374,35 @@ def _seg_dist(seg, q) -> float:
     return math.inf
 
 
+def _fully_define(sk: Sketch):
+    c = S.C
+    mask = sum(getattr(c, n) for n in dir(c) if n.startswith("swSketchFullyDefineRelationType_"))
+    sm = W(sk.doc.SketchManager, "ISketchManager")
+    sk.doc.ClearSelection2(True)
+    res = sm.FullyDefineSketch(True, True, mask, True, c.swAutodimSchemeBaseline, None,
+                               c.swAutodimSchemeBaseline, None, c.swAutodimHorizontalPlacementBelow,
+                               c.swAutodimVerticalPlacementLeft)
+    sk.doc.ClearSelection2(True)
+    return res
+
+
 def finish(sk: Sketch, fully_define: str) -> dict[str, Any]:
     """Fully define what is left (if asked) and report the sketch's state."""
     mode = (fully_define or "check").lower()
     before = sk.status()
     auto = None
     if before != FULLY and mode == "auto":
-        c = S.C
-        mask = sum(getattr(c, n) for n in dir(c) if n.startswith("swSketchFullyDefineRelationType_"))
-        sm = W(sk.doc.SketchManager, "ISketchManager")
-        sk.doc.ClearSelection2(True)
-        sk.doc.Extension.SelectByID2("Point1@Origin", "EXTSKETCHPOINT", 0, 0, 0, False, 0, None, 0)
-        res = sm.FullyDefineSketch(True, True, mask, True, c.swAutodimSchemeBaseline, None,
-                                   c.swAutodimSchemeBaseline, None, c.swAutodimHorizontalPlacementBelow,
-                                   c.swAutodimVerticalPlacementLeft)
-        sk.doc.ClearSelection2(True)
-        auto = {"result": res, "status_before": STATUS.get(before, before)}
+        _fully_define(sk)
+        anchored = False
+        if sk.status() != FULLY:
+            # Fully Define Sketch does nothing until some point is located: locate the first
+            # vertex from the origin, as a designer would, and run it again.
+            p0 = sk.points()[0]
+            sk.place_point({"point": sk._user_pt(p0.X, p0.Y)}, p0.X, p0.Y, {})
+            anchored = True
+            if sk.status() != FULLY:
+                _fully_define(sk)
+        auto = {"status_before": STATUS.get(before, before), "first_point_located": anchored}
     st = sk.status()
     out: dict[str, Any] = {"status": STATUS.get(st, st), "fully_defined": st == FULLY,
                            "relations_added": sk.n_rels, "dimensions_added": sk.n_dims}
