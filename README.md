@@ -12,6 +12,61 @@ official `mcp` Python SDK (`MCPServer`, called FastMCP before mcp 2.0).
 Tested on Windows 11 with SOLIDWORKS 2026 SP4.1 (API revision 34.4.1), Python 3.12,
 mcp 2.3.0 and pywin32 312.
 
+## Architecture
+
+```mermaid
+flowchart TB
+    client["MCP client<br/>(Claude Code, Claude Desktop, ...)"]
+
+    subgraph server["solidworks-mcp (Python 3.12)"]
+        direction TB
+        entry["server.py<br/>MCPServer / FastMCP<br/>tool registration"]
+        subgraph tools["swmcp tool modules"]
+            direction LR
+            query["query.py<br/>inspect"]
+            edit["edit.py<br/>dimensions, materials,<br/>configurations"]
+            model["model.py<br/>sketches, features,<br/>assemblies"]
+            sketch["sketch.py<br/>relations, dimensions,<br/>fully defined check"]
+            output["output.py<br/>export, save_as,<br/>drawings"]
+        end
+        core["core.py<br/>single COM thread,<br/>document lookup, geometric picking"]
+        entry --> tools
+        model --> sketch
+        tools --> core
+    end
+
+    subgraph win["Windows"]
+        direction LR
+        pywin32["pywin32<br/>COM wrappers generated<br/>from sldworks.tlb / swconst.tlb"]
+        sw["SOLIDWORKS<br/>SldWorks.Application"]
+        files[("Files on disk<br/>read-only inputs,<br/>new outputs only")]
+        pywin32 -->|COM| sw
+        sw --> files
+    end
+
+    client <-->|"MCP over stdio<br/>(JSON-RPC)"| entry
+    core --> pywin32
+```
+
+Each tool call is an async MCP handler. It hands its work to `core.run`, which queues it on
+a single worker thread that owns the COM connection (`CoInitialize` once, one call at a
+time). SolidWorks exposes no runtime type information, so the server builds typed wrappers
+from SolidWorks' type libraries with `win32com.client.gencache` and casts each object to
+the interface it needs.
+
+### Tech stack
+
+| Layer | Technology | Role |
+|---|---|---|
+| Protocol | [Model Context Protocol](https://modelcontextprotocol.io), stdio transport | How the client lists and calls tools |
+| Server framework | `mcp` Python SDK 2.x (`MCPServer`; `FastMCP` on 1.x) | Tool schemas from type hints, tool annotations, async handlers |
+| Language | Python 3.12, `asyncio` | Server runtime |
+| Concurrency | `concurrent.futures.ThreadPoolExecutor(max_workers=1)` | One COM thread, so calls never overlap |
+| COM bridge | `pywin32` (`win32com`, `pythoncom`) | Calls the SolidWorks API |
+| CAD | SOLIDWORKS 2026 API (`sldworks.tlb`, `swconst.tlb`) | Modelling, mates, mass properties, import and export |
+| Platform | Windows (tested on 11) | Required by COM and SolidWorks |
+| Tests | `tests/smoke_test.py` over the MCP stdio client | End-to-end check against a real SolidWorks |
+
 ## Safety
 
 - Existing native files (`.sldprt`, `.sldasm`, `.slddrw`) are opened **read-only**. Foreign
